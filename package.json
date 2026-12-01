@@ -1,0 +1,22 @@
+{
+  "name": "com.bavi.scenebackup",
+  "version": "1.0.0",
+  "displayName": "Bavi Scene Backup",
+  "description": "Automatic backups of your scenes, and of the prefabs you save, for the day a power cut, a crash or a bad write damages a file. A few backups per file (the recent ones, one from the day before, one from the week before), compressed, beside Assets. Not version control.",
+  "unity": "2022.3",
+  "type": "tool",
+  "author": {
+    "name": "Bird",
+    "url": "https://github.com/Rappyr"
+  },
+  "documentationUrl": "https://github.com/Rappyr/Bavi-Scene-Backup#readme",
+  "changelogUrl": "https://github.com/Rappyr/Bavi-Scene-Backup/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/Rappyr/Bavi-Scene-Backup/blob/main/LICENSE.md",
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "backup",
+    "scene",
+    "autosave",
+    "vrchat"
+  ]
+}

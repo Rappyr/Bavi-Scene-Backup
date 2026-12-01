@@ -1,0 +1,101 @@
+# Builds a release of the package, attached to a GitHub release tagged with package.json's version; its notes are that
+# version's CHANGELOG.md section. Assets: the VPM zip (what VCC installs), a .unitypackage and package.json.
+#
+# Run it from the Actions tab (or: gh workflow run release.yml -R Rappyr/Bavi-Scene-Backup). By default the release is a
+# draft: check it, publish it, then rebuild the listing (gh workflow run build-listing.yml -R Rappyr/Bavi-VPM), which
+# lists this package beside Bavi Motion Patcher. As Rappyr/Bavi-Shape-Sliders' release (the repository is the package).
+name: Build Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Make the release a draft (publish it after checking it)"
+        type: boolean
+        default: true
+
+env:
+  packageName: com.bavi.scenebackup
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Nothing sensitive, only the listed files, credits
+        run: python3 -I .github/scripts/release_checks.py
+
+  package:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      packagePath: Packages/com.bavi.scenebackup
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: source
+
+      - name: Get Version
+        id: version
+        run: echo "value=$(jq -r .version source/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Set Environment Variables
+        run: |
+          echo "zipFile=${{ env.packageName }}-${{ steps.version.outputs.value }}.zip" >> "$GITHUB_ENV"
+          echo "unityPackage=${{ env.packageName }}-${{ steps.version.outputs.value }}.unitypackage" >> "$GITHUB_ENV"
+          echo "version=${{ steps.version.outputs.value }}" >> "$GITHUB_ENV"
+
+      # A release needs its changelog entry ("## [x.y.z] - date"); its section becomes the release notes.
+      - name: Release Notes From CHANGELOG
+        run: |
+          awk -v v="${{ env.version }}" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' source/CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "CHANGELOG.md has no entry for ${{ env.version }}"; exit 1; fi
+          if git -C source ls-remote --exit-code --tags origin "refs/tags/${{ env.version }}" > /dev/null; then
+            echo "Version ${{ env.version }} is already released: bump package.json's version first."; exit 1
+          fi
+
+      # Only what .github/package-files.txt lists ships; staging stops on anything else.
+      - name: Stage Package
+        run: python3 -I source/.github/scripts/release_checks.py source --stage "${{ env.packagePath }}"
+
+      - name: Create Package Zip
+        working-directory: "${{ env.packagePath }}"
+        run: zip -r "${{ github.workspace }}/${{ env.zipFile }}" .
+
+      - name: Track Package Meta Files
+        run: find "${{ env.packagePath }}/" -name \*.meta >> metaList
+
+      - name: Create UnityPackage
+        uses: pCYSl5EDgo/create-unitypackage@b5c57408698b1fab8b3a84d4b67f767b8b7c0be9 # v1.2.3
+        with:
+          package-path: ${{ env.unityPackage }}
+          include-files: metaList
+
+      # The built files themselves, against the same list.
+      - name: Check What Ships
+        run: >-
+          python3 -I source/.github/scripts/release_checks.py source
+          --check-archive "${{ env.zipFile }}" --check-archive "${{ env.unityPackage }}"
+
+      - name: Make Release
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # pinned commit
+        with:
+          files: |
+            ${{ env.zipFile }}
+            ${{ env.unityPackage }}
+            ${{ env.packagePath }}/package.json
+          tag_name: ${{ env.version }}
+          target_commitish: ${{ github.sha }}
+          name: Bavi Scene Backup ${{ env.version }}
+          body_path: notes.md
+          draft: ${{ inputs.draft }}

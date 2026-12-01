@@ -1,0 +1,19 @@
+# What the VPM zip and the .unitypackage contain; nothing else ships. Build Release copies only these
+# (release_checks.py --stage), and the checks stop on:
+#   - an item at the repository's root that is neither "ship" nor "keep",
+#   - a file under a shipped folder that matches none of that folder's patterns,
+#   - a file without its .meta, or a .meta without its file.
+#
+# ship <path> [patterns]   a folder ends in "/"; a file needs no pattern
+# keep <path>              stays in the repository only
+
+ship Editor/        *.cs *.asmdef
+ship package.json
+ship LICENSE.md
+ship README.md
+ship CHANGELOG.md
+
+keep .git/
+keep .github/
+keep .gitattributes
+keep .gitignore
