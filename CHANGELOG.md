@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.1] - 2026-12-01
+
+- An editor left open is left alone: a scene with unsaved changes is no longer copied every 30 minutes while you are
+  away or working in another program. Changes made just before you leave are still backed up.
+
 ## [1.0.0] - 2026-12-01
 
 First release.

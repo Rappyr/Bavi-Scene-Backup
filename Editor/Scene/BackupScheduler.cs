@@ -22,12 +22,13 @@ namespace BaviSceneBackup
     ///
     /// | What is copied | When |
     /// |---|---|
-    /// | The open scene as it is, unsaved changes included (<see cref="SceneCopy"/>) | The scene has unsaved changes, "Unsaved changes" is on, and it was not copied within the interval |
+    /// | The open scene as it is, unsaved changes included (<see cref="SceneCopy"/>) | The scene has unsaved changes, "Unsaved changes" is on, it was not copied within the interval, and something happened in the editor since its last copy (<see cref="EditorActivity"/>) |
     /// | The file on disk | Otherwise, when it was written after its newest backup |
     ///
-    /// An unsaved scene is copied once an interval whether or not it changed since the last copy: Unity has no event
-    /// for every change (a script that edits a scene already marked as changed raises none), so asking Unity "what
-    /// changed?" would miss work. A copy with nothing new in it makes no backup; it costs one save's time.
+    /// A copy costs one save's time, also when it finds nothing new (then no backup is made of it). So an editor left
+    /// open with unsaved changes while the user is away, or busy in another program, is not copied again: no input in
+    /// Unity and no change reported by Unity means nothing to copy. Changes made in a short burst before leaving are
+    /// activity since the last copy: they are copied at the next interval, whether the user is still there or not.
     ///
     /// Nothing is backed up while <see cref="BackupGuards.Blocked"/> gives a reason. Which files: scenes under Assets
     /// that are open or were backed up before, scenes never saved (their unsaved changes), and prefabs under Assets
@@ -55,7 +56,7 @@ namespace BaviSceneBackup
         }
 
         static double _nextTick, _nextSweep, _retryAt, _handsBusySince = -1;
-        static int _sweepAt, _failuresInARow;
+        static int _sweepAt, _failuresInARow, _activityAtLook;
         static bool _storeDown, _saidSoSinceTheLastBackup;
         // A file (category and GUID) whose last backup failed, and when it is tried again.
         static readonly Dictionary<string, Retry> Retries = new Dictionary<string, Retry>();
@@ -67,6 +68,8 @@ namespace BaviSceneBackup
         static Dictionary<string, long> _compared;
         // An open scene (its GUID, or empty for one never saved) to when it was last copied: not copied again within the interval.
         static Dictionary<string, long> _copied;
+        // The same scene to the editor's activity count at that copy: not copied again until something happened since.
+        static readonly Dictionary<string, int> CopiedAtActivity = new Dictionary<string, int>();
         static readonly Dictionary<string, long> ReadWithoutBackups = new Dictionary<string, long>();
         static readonly Dictionary<string, long> InspectedAt = new Dictionary<string, long>();
 
@@ -89,6 +92,7 @@ namespace BaviSceneBackup
         {
             Active = !Application.isBatchMode && !AssetDatabase.IsAssetImportWorkerProcess();
             if (!Active) return;
+            EditorActivity.Hook();
             EditorApplication.update += Update;
             EditorSceneManager.sceneOpened += (scene, mode) => Guarded(() => SceneOpened(scene));
             EditorSceneManager.sceneSaving += (scene, path) => Guarded(() => WillSave(path, DateTimeOffset.Now));
@@ -102,7 +106,15 @@ namespace BaviSceneBackup
             double t = EditorApplication.timeSinceStartup;
             if (t < _nextTick) return;
             _nextTick = t + TickSeconds;
-            Guarded(() => Tick(DateTimeOffset.Now, false));
+            Guarded(() =>
+            {
+                // The count as it was before this look listened for input: a copy made in this look remembers that one.
+                // Input heard in this very look may be a click Unity has not acted on yet; what it changes lands after
+                // the copy, so the scene is copied once more an interval later.
+                int before = EditorActivity.Serial;
+                EditorActivity.Sample();
+                Tick(DateTimeOffset.Now, false, before);
+            });
         }
 
         /// <summary>
@@ -164,9 +176,12 @@ namespace BaviSceneBackup
         /// <summary>
         /// One look: takes in finished backups, and starts the next one that is due, if any.
         /// <paramref name="inline"/>: run it here and now (tests); otherwise on the worker thread.
+        /// <paramref name="activityBefore"/>: the editor's activity count before this look listened for input; a copy
+        /// made in this look remembers it. Not given: the count as it is now.
         /// </summary>
-        internal static void Tick(DateTimeOffset now, bool inline)
+        internal static void Tick(DateTimeOffset now, bool inline, int? activityBefore = null)
         {
+            _activityAtLook = activityBefore ?? EditorActivity.Serial;
             Drain();
             if (!BackupSettings.Enabled) { Waiting = null; return; }
             if (BackupWorker.Busy) return;
@@ -273,8 +288,10 @@ namespace BaviSceneBackup
             BackupSet set = BackupCatalog.Find(BackupCategory.Scenes, guid);
             if (!rightNow && !Due(set, now)) return null;
 
+            // Not a second copy within the interval, and none at all while nothing happened in the editor since the last
+            // one: an editor left open with unsaved changes is not copied again and again while the user is away.
             if (scene.isDirty && BackupSettings.UnsavedChanges && BackupGuards.BlockedForSceneCopy() == null
-                && (rightNow || !CopiedWithinInterval(guid, now)))
+                && (rightNow || (!CopiedWithinInterval(guid, now) && ActivitySinceCopy(guid))))
             {
                 if (!StoreReady()) return null;
                 // A scene another tool would not let Unity save (a broken VRCFury component) is not saved into a backup
@@ -288,6 +305,8 @@ namespace BaviSceneBackup
                 }
                 byte[] bytes = SceneCopy.Copy(scene, out string error);
                 SetCopied(guid, now);
+                // In a timed look: the count from before the look listened (see Update). For Back Up Now: the count now.
+                CopiedAtActivity[guid] = rightNow ? EditorActivity.Serial : _activityAtLook;
                 if (bytes == null)
                 {
                     FileFailed(BackupCategory.Scenes, guid, untitled ? BackupStore.UntitledFolder : Path.GetFileName(path), error, true);
@@ -367,6 +386,9 @@ namespace BaviSceneBackup
                     Worked(Key(job.Category, job.Guid));
                     break;
                 case BackupOutcome.Damaged:
+                    // A copy of the open scene that came out damaged made no backup: the scene is copied again at the next
+                    // interval, with or without a sign of activity (its interval still holds, so not every two seconds).
+                    if (job.Kind == BackupKind.Unsaved) CopiedAtActivity.Remove(job.Guid);
                     MarkDamaged(job.Category, job.Guid, job.SourcePath, job.Content);
                     break;
                 case BackupOutcome.Failed:
@@ -641,8 +663,17 @@ namespace BaviSceneBackup
 
         static void ForgetCopied(string guid)
         {
+            CopiedAtActivity.Remove(guid);
             if (Copied.Remove(guid)) Store(CopiedKey, Copied);
         }
+
+        /// <summary>
+        /// Something happened in the editor since this scene was last copied (<see cref="EditorActivity"/>), or it was not
+        /// copied since the scripts were loaded. False: the scene is as it was at its last copy, as far as can be told,
+        /// and is not copied again.
+        /// </summary>
+        static bool ActivitySinceCopy(string guid) =>
+            !CopiedAtActivity.TryGetValue(guid, out int serial) || serial != EditorActivity.Serial;
 
         // ───────────────────────────────────────────────────────────── for tests
 
@@ -667,6 +698,8 @@ namespace BaviSceneBackup
             PendingPaths.Clear();
             _compared = new Dictionary<string, long>();
             _copied = new Dictionary<string, long>();
+            CopiedAtActivity.Clear();
+            EditorActivity.ResetForTests();
             ReadWithoutBackups.Clear();
             InspectedAt.Clear();
             Damaged.Clear();

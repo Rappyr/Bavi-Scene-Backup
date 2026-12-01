@@ -1,6 +1,6 @@
 {
   "name": "com.bavi.scenebackup",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "displayName": "Bavi Scene Backup",
   "description": "Automatic backups of your scenes, and of the prefabs you save, for the day a power cut, a crash or a bad write damages a file. A few backups per file (the recent ones, one from the day before, one from the week before), compressed, beside Assets. Not version control.",
   "unity": "2022.3",

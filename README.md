@@ -22,6 +22,7 @@ It works by itself once installed. The window is at **Tools ▸ Bavi Scene Backu
 
 - **Backs up a scene when you open it**, then at most once every 30 minutes, and only when it changed.
 - **Includes unsaved changes.** The open scene is copied as it is; your scene file is not saved or touched.
+- **Leaves an idle editor alone.** While nothing happens in Unity, nothing is copied.
 - **Backs up a prefab when Unity saves it**, and the first time also as it was before that save.
 - **Keeps a few backups per file:** the 4 newest, one from the day before, one from the week before.
 - **Waits while Unity is busy:** Play Mode, compiling, importing, a build, a VRChat build or upload.
